@@ -430,7 +430,7 @@
                             </span>
                             <div>
                                 <span class="block text-xs font-bold text-indigo-950 dark:text-indigo-200">Alarme Ativado</span>
-                                <span class="block text-[11px] text-indigo-700/80 dark:text-indigo-400">Despertador sonoro e aviso na tela</span>
+                                <span class="block text-[11px] text-indigo-700/80 dark:text-indigo-400">Despertador sonoro e aviso pop-up na tela</span>
                             </div>
                         </label>
                         <input type="checkbox" id="itemAlarmEnabled" checked class="w-5 h-5 rounded-md accent-indigo-600 cursor-pointer">
@@ -447,15 +447,16 @@
                             </select>
                         </div>
                         <div class="flex items-end">
-                            <button type="button" onclick="downloadCalendarICS()" class="w-full py-1.5 px-2.5 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100/60 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold flex items-center justify-center gap-1 transition">
-                                <i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i>
+                            <button type="button" onclick="triggerNativeSystemAlarmFromForm()" class="w-full py-1.5 px-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold flex items-center justify-center gap-1 shadow-xs transition">
+                                <i data-lucide="alarm-clock-check" class="w-3.5 h-3.5"></i>
                                 Despertador Celular
                             </button>
                         </div>
                     </div>
-                    <p class="text-[10px] leading-snug text-indigo-800/80 dark:text-indigo-300/80">
-                        💡 <strong>Dica:</strong> Para tocar com a tela bloqueada ou app fechado, toque em <strong>Despertador Celular</strong> após salvar ou deixe o app aberto em segundo plano.
-                    </p>
+                    <label for="itemAutoNativeAlarm" class="flex items-center gap-2 pt-1.5 border-t border-indigo-200/50 dark:border-indigo-800/40 cursor-pointer">
+                        <input type="checkbox" id="itemAutoNativeAlarm" checked class="w-4 h-4 rounded accent-indigo-600">
+                        <span class="text-[11px] font-medium text-indigo-950 dark:text-indigo-200">Agendar no despertador/calendário nativo ao salvar (acorda a tela apagada)</span>
+                    </label>
                 </div>
 
                 <!-- Horário Fim (Visível para Compromisso) -->
@@ -639,9 +640,9 @@
         </button>
     </div>
 
-    <!-- MODAL DE DESPERTADOR / ALARME TOCANDO -->
-    <div id="ringingAlarmModal" class="hidden fixed inset-0 z-[60] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-5">
-        <div class="bg-white dark:bg-slate-900 w-full max-w-sm rounded-3xl shadow-2xl border border-indigo-500/40 p-6 text-center animate-fade-in">
+    <!-- MODAL DE DESPERTADOR / ALARME TOCANDO EM PRIMEIRO PLANO -->
+    <div id="ringingAlarmModal" class="hidden fixed inset-0 z-[9999] bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-5">
+        <div class="bg-white dark:bg-slate-900 w-full max-w-sm rounded-3xl shadow-2xl border-2 border-indigo-500 p-6 text-center animate-fade-in">
             <div class="w-16 h-16 mx-auto rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-lg shadow-indigo-500/40 animate-bounce">
                 <i data-lucide="alarm-clock" class="w-8 h-8"></i>
             </div>
@@ -724,43 +725,85 @@
         let alarmMonitorInterval = null;
         let swRegistration = null;
         let scheduledBrowserTimers = new Map();
+        let nativeAudioCtx = null;
+        let wakeLockSentinel = null;
+
+        const ALARM_ICON_SVG = 'data:image/svg+xml;utf8,' + encodeURIComponent(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">' +
+            '<rect width="128" height="128" rx="28" fill="#4f46e5"/>' +
+            '<circle cx="64" cy="68" r="34" fill="none" stroke="#ffffff" stroke-width="8"/>' +
+            '<path d="M64 48v22l14 10M30 28l14-10M98 28L84 18" stroke="#ffffff" stroke-width="8" stroke-linecap="round" fill="none"/>' +
+            '</svg>'
+        );
 
         // Registrar Service Worker Inline para Notificações Pop-up Nativas no Celular
         async function initPushAndServiceWorker() {
             updateNotificationUIState();
 
-            if ('serviceWorker' in navigator) {
+            if ('serviceWorker' in navigator && window.isSecureContext) {
                 try {
-                    const swCode = `
-                        self.addEventListener('install', (e) => self.skipWaiting());
-                        self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
-                        self.addEventListener('notificationclick', (event) => {
-                            event.notification.close();
-                            event.waitUntil(
-                                self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-                                    for (const client of clientList) {
-                                        if ('focus' in client) return client.focus();
-                                    }
-                                    if (self.clients.openWindow) return self.clients.openWindow('/');
-                                })
-                            );
-                        });
-                    `;
-                    const blob = new Blob([swCode], { type: 'application/javascript' });
-                    const swUrl = URL.createObjectURL(blob);
-                    swRegistration = await navigator.serviceWorker.register(swUrl);
+                    const existingReg = await navigator.serviceWorker.getRegistration();
+                    if (existingReg) {
+                        swRegistration = existingReg;
+                    } else {
+                        const swCode = `
+                            self.addEventListener('install', (e) => self.skipWaiting());
+                            self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+                            self.addEventListener('notificationclick', (event) => {
+                                event.notification.close();
+                                event.waitUntil(
+                                    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+                                        for (const client of clientList) {
+                                            if ('focus' in client) return client.focus();
+                                        }
+                                        if (self.clients.openWindow) return self.clients.openWindow('/');
+                                    })
+                                );
+                            });
+                        `;
+                        const blob = new Blob([swCode], { type: 'application/javascript' });
+                        const swUrl = URL.createObjectURL(blob);
+                        swRegistration = await navigator.serviceWorker.register(swUrl);
+                    }
                 } catch (e) {
-                    // Fallback silencioso em ambientes sandboxed
+                    swRegistration = null;
                 }
             }
 
-            // Re-sincroniza timers exatos quando o usuário volta para o app ou desbloqueia a tela
+            // Re-sincroniza timers exatos e WakeLock quando o usuário volta para o app ou acende a tela
             document.addEventListener('visibilitychange', () => {
                 if (document.visibilityState === 'visible') {
                     checkScheduledAlarms();
                     rescheduleExactTimers();
+                    maintainWakeLockForTodayAlarms();
                 }
             });
+
+            // Desbloqueia áudio no primeiro toque na tela
+            const autoUnlock = () => {
+                unlockAudioContext();
+                document.removeEventListener('touchstart', autoUnlock);
+                document.removeEventListener('click', autoUnlock);
+            };
+            document.addEventListener('touchstart', autoUnlock, { passive: true });
+            document.addEventListener('click', autoUnlock, { passive: true });
+        }
+
+        async function maintainWakeLockForTodayAlarms() {
+            try {
+                if (!('wakeLock' in navigator)) return;
+                const todayISO = getTodayISO();
+                const hasPendingTodayAlarm = allItems.some(i => !i.completed && i.time && i.alarmEnabled !== false && (i.date || todayISO) === todayISO);
+                if (hasPendingTodayAlarm && document.visibilityState === 'visible' && !wakeLockSentinel) {
+                    wakeLockSentinel = await navigator.wakeLock.request('screen');
+                    wakeLockSentinel.addEventListener('release', () => { wakeLockSentinel = null; });
+                } else if (!hasPendingTodayAlarm && wakeLockSentinel) {
+                    await wakeLockSentinel.release();
+                    wakeLockSentinel = null;
+                }
+            } catch (e) {
+                // Ignora se bateria baixa ou navegador bloquear WakeLock
+            }
         }
 
         function updateNotificationUIState() {
@@ -1002,6 +1045,7 @@
             renderUpcomingView();
             renderAllTabView();
             rescheduleExactTimers();
+            maintainWakeLockForTodayAlarms();
             lucide.createIcons();
         }
 
@@ -1232,6 +1276,7 @@
             const timeVal = document.getElementById('itemTime').value || '';
             const alarmEnabledVal = timeVal ? document.getElementById('itemAlarmEnabled').checked : false;
             const alarmOffsetVal = Number(document.getElementById('itemAlarmOffset').value || 0);
+            const autoNativeSync = alarmEnabledVal && document.getElementById('itemAutoNativeAlarm').checked;
 
             const payload = {
                 type: document.getElementById('itemType').value,
@@ -1280,8 +1325,8 @@
                 }
                 saveItemsToLocal(allItems);
                 renderAllViews();
-                if (alarmEnabledVal) {
-                    promptNativeAlarmSync(payload);
+                if (autoNativeSync) {
+                    syncToDeviceNativeAlarm(payload);
                 }
             };
 
@@ -1302,8 +1347,8 @@
                     await addDoc(colRef, payload);
                     showToast(alarmEnabledVal ? `Salvo com alarme às ${timeVal}!` : 'Adicionado à sua agenda!');
                 }
-                if (alarmEnabledVal) {
-                    promptNativeAlarmSync(payload);
+                if (autoNativeSync) {
+                    syncToDeviceNativeAlarm(payload);
                 }
             } catch (error) {
                 console.warn('Gravação remota falhou, salvando localmente:', error);
@@ -1576,6 +1621,7 @@
             document.getElementById('itemDate').value = selectedUpcomingDate || getTodayISO();
             document.getElementById('itemAlarmEnabled').checked = true;
             document.getElementById('itemAlarmOffset').value = '0';
+            document.getElementById('itemAutoNativeAlarm').checked = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
             handleTimeInputChange();
             setItemType('task');
             document.getElementById('itemModal').classList.remove('hidden');
@@ -1599,6 +1645,13 @@
 
         async function unlockAudioContext() {
             try {
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                if (AudioContextClass && !nativeAudioCtx) {
+                    nativeAudioCtx = new AudioContextClass();
+                }
+                if (nativeAudioCtx && nativeAudioCtx.state === 'suspended') {
+                    await nativeAudioCtx.resume();
+                }
                 if (window.Tone && Tone.context && Tone.context.state !== 'running') {
                     await Tone.start();
                 }
@@ -1622,6 +1675,7 @@
             document.getElementById('itemEndTime').value = item.endTime || '';
             document.getElementById('itemAlarmEnabled').checked = item.alarmEnabled !== false && Boolean(item.time);
             document.getElementById('itemAlarmOffset').value = String(item.alarmOffset || 0);
+            document.getElementById('itemAutoNativeAlarm').checked = false;
             handleTimeInputChange();
 
             document.getElementById('itemPriority').value = item.priority || 'media';
@@ -1642,15 +1696,54 @@
             updateNotificationUIState();
         }
 
-        function promptNativeAlarmSync(payload) {
-            // Se estiver em celular, oferece um atalho rápido no toast para registrar no despertador nativo do Android/iOS
-            const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-            if (isMobile) {
-                setTimeout(() => {
-                    showToast('Para tocar com o navegador fechado, toque em "Despertador Celular" no item.');
-                }, 2200);
+        // Registra no Relógio/Despertador Nativo do Android (via Intent) ou Calendário .ICS (iOS/Android)
+        // Único método capaz de acordar a tela apagada mesmo com o navegador fechado
+        function syncToDeviceNativeAlarm(payload) {
+            if (!payload || !payload.time) return;
+            const isAndroid = /Android/i.test(navigator.userAgent);
+            const isInIframe = window.self !== window.top;
+            const todayISO = getTodayISO();
+            const targetDate = payload.date || todayISO;
+
+            const [hh, mm] = payload.time.split(':').map(Number);
+            const offsetMin = Number(payload.alarmOffset || 0);
+            const baseDt = new Date(2026, 0, 1, hh, mm, 0);
+            const alarmDt = new Date(baseDt.getTime() - offsetMin * 60000);
+            const alarmHour = alarmDt.getHours();
+            const alarmMinute = alarmDt.getMinutes();
+
+            // Se for Android para hoje e fora de iframe, abre o Despertador Nativo do Sistema
+            if (isAndroid && !isInIframe && targetDate === todayISO) {
+                try {
+                    const msg = encodeURIComponent(payload.title || 'Agenda & Tarefas');
+                    const intentUrl = `intent:#Intent;action=android.intent.action.SET_ALARM;i.android.intent.extra.alarm.HOUR=${alarmHour};i.android.intent.extra.alarm.MINUTES=${alarmMinute};S.android.intent.extra.alarm.MESSAGE=${msg};B.android.intent.extra.alarm.SKIP_UI=false;end`;
+                    window.location.href = intentUrl;
+                    return;
+                } catch (e) {
+                    // Fallback para .ics
+                }
             }
+
+            // Para iPhone (iOS) ou datas futuras: gera arquivo de calendário com VALARM nativo
+            downloadCalendarICSFromData(payload);
         }
+
+        window.triggerNativeSystemAlarmFromForm = function() {
+            const timeVal = document.getElementById('itemTime').value;
+            if (!timeVal) {
+                showToast('Defina um horário primeiro.');
+                return;
+            }
+            const payload = {
+                title: document.getElementById('itemTitle').value.trim() || 'Compromisso Agenda',
+                date: document.getElementById('itemDate').value || getTodayISO(),
+                time: timeVal,
+                endTime: document.getElementById('itemEndTime').value || '',
+                alarmOffset: Number(document.getElementById('itemAlarmOffset').value || 0),
+                notes: document.getElementById('itemNotes').value.trim()
+            };
+            syncToDeviceNativeAlarm(payload);
+        };
 
         function rescheduleExactTimers() {
             for (const timerId of scheduledBrowserTimers.values()) {
@@ -1689,6 +1782,30 @@
 
         function playSingleAlarmChime() {
             try {
+                // 1. Web Audio API nativo (toca imediatamente sem depender de arquivos externos)
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                if (AudioContextClass) {
+                    if (!nativeAudioCtx) nativeAudioCtx = new AudioContextClass();
+                    if (nativeAudioCtx.state === 'suspended') nativeAudioCtx.resume();
+
+                    const notes = [880, 1108.73, 1318.51, 1760];
+                    notes.forEach((freq, idx) => {
+                        const osc = nativeAudioCtx.createOscillator();
+                        const gain = nativeAudioCtx.createGain();
+                        osc.type = 'triangle';
+                        osc.frequency.setValueAtTime(freq, nativeAudioCtx.currentTime + idx * 0.14);
+                        gain.gain.setValueAtTime(0.001, nativeAudioCtx.currentTime + idx * 0.14);
+                        gain.gain.exponentialRampToValueAtTime(0.35, nativeAudioCtx.currentTime + idx * 0.14 + 0.03);
+                        gain.gain.exponentialRampToValueAtTime(0.001, nativeAudioCtx.currentTime + idx * 0.14 + 0.35);
+                        osc.connect(gain);
+                        gain.connect(nativeAudioCtx.destination);
+                        osc.start(nativeAudioCtx.currentTime + idx * 0.14);
+                        osc.stop(nativeAudioCtx.currentTime + idx * 0.14 + 0.38);
+                    });
+                    return;
+                }
+
+                // 2. Fallback Tone.js
                 if (window.Tone) {
                     const synth = new Tone.PolySynth(Tone.Synth, {
                         oscillator: { type: 'triangle' },
@@ -1710,14 +1827,14 @@
             stopAlarmSoundLoop();
             playSingleAlarmChime();
             if ('vibrate' in navigator) {
-                try { navigator.vibrate([400, 200, 400, 200, 600]); } catch (e) {}
+                try { navigator.vibrate([500, 200, 500, 200, 800]); } catch (e) {}
             }
             alarmSoundLoop = setInterval(() => {
                 playSingleAlarmChime();
                 if ('vibrate' in navigator) {
-                    try { navigator.vibrate([400, 200, 400]); } catch (e) {}
+                    try { navigator.vibrate([500, 200, 500]); } catch (e) {}
                 }
-            }, 2600);
+            }, 2200);
         }
 
         function stopAlarmSoundLoop() {
@@ -1738,8 +1855,8 @@
             if ('Notification' in window && Notification.permission === 'granted') {
                 await showSystemPopupNotification(
                     '⏰ Notificações Pop-up Ativas!',
-                    'Seus alarmes vão aparecer na tela do celular mesmo com o app minimizado.',
-                    'test-alarm-notif'
+                    'Seus alarmes vão aparecer na tela do celular com som e vibração.',
+                    'test-alarm-notif-' + Date.now()
                 );
                 showToast('Notificação pop-up e som testados com sucesso!');
             } else {
@@ -1750,35 +1867,59 @@
         async function showSystemPopupNotification(title, body, tag) {
             if (!('Notification' in window) || Notification.permission !== 'granted') return;
 
-            const options = {
-                body,
-                tag,
-                renotify: true,
-                requireInteraction: true,
-                vibrate: [500, 200, 500, 200, 800],
-                silent: false
-            };
-
+            // 1. Tenta via Service Worker ativo (obrigatório no Android Chrome para banner pop-up heads-up)
             try {
-                // No Android Chrome e iOS PWA, ServiceWorkerRegistration.showNotification exibe o pop-up nativo (heads-up)
-                if (swRegistration && swRegistration.showNotification) {
-                    await swRegistration.showNotification(title, options);
+                const reg = (swRegistration && swRegistration.active)
+                    ? swRegistration
+                    : (('serviceWorker' in navigator) ? await navigator.serviceWorker.getRegistration() : null);
+
+                if (reg && reg.active && typeof reg.showNotification === 'function') {
+                    await reg.showNotification(title, {
+                        body,
+                        icon: ALARM_ICON_SVG,
+                        badge: ALARM_ICON_SVG,
+                        tag,
+                        renotify: true,
+                        requireInteraction: true,
+                        vibrate: [500, 200, 500, 200, 800],
+                        silent: false
+                    });
                     return;
                 }
-            } catch (e) {}
+            } catch (e) {
+                // Continua para o construtor padrão Notification
+            }
 
+            // 2. Fallback direto via Notification API padrão
             try {
-                const notif = new Notification(title, options);
+                const notif = new Notification(title, {
+                    body,
+                    icon: ALARM_ICON_SVG,
+                    tag,
+                    requireInteraction: true
+                });
                 notif.onclick = () => {
-                    window.focus();
+                    try { window.focus(); } catch (e) {}
                     notif.close();
                 };
-            } catch (e) {}
+            } catch (e) {
+                console.warn('Não foi possível exibir notificação nativa:', e);
+            }
         }
 
         function triggerItemAlarm(item) {
             activeRingingItem = item;
-            document.getElementById('ringingAlarmBadge').textContent = item.type === 'event' ? 'Alarme de Compromisso' : 'Alarme de Tarefa';
+
+            // Traz o foco para a janela/aba caso esteja minimizada
+            try { window.focus(); } catch (e) {}
+
+            // Fecha qualquer outro modal aberto para que o despertador salte em primeiro plano
+            ['itemModal', 'installModal', 'accountModal'].forEach(modalId => {
+                const el = document.getElementById(modalId);
+                if (el) el.classList.add('hidden');
+            });
+
+            document.getElementById('ringingAlarmBadge').textContent = item.type === 'event' ? '⏰ Despertador de Compromisso' : '⏰ Despertador de Tarefa';
             document.getElementById('ringingAlarmTitle').textContent = item.title;
             document.getElementById('ringingAlarmTime').textContent = `Horário agendado: ${item.time}`;
             document.getElementById('ringingAlarmNotes').textContent = item.notes || '';
@@ -1788,9 +1929,9 @@
             startAlarmSoundLoop();
 
             showSystemPopupNotification(
-                `⏰ ${item.title}`,
+                `⏰ DESPERTADOR: ${item.title}`,
                 `Horário: ${item.time}${item.notes ? ' — ' + item.notes : ' • Toque para abrir a agenda'}`,
-                `alarm-${item.id}`
+                `alarm-${item.id}-${Date.now()}`
             );
         }
 
@@ -1833,12 +1974,16 @@
         };
 
         window.downloadCalendarICS = function() {
-            const title = document.getElementById('itemTitle').value.trim() || 'Compromisso Agenda';
-            const dateStr = document.getElementById('itemDate').value || getTodayISO();
-            const timeStr = document.getElementById('itemTime').value;
-            const endTimeStr = document.getElementById('itemEndTime').value;
-            const notes = document.getElementById('itemNotes').value.trim();
-            const offsetMin = Number(document.getElementById('itemAlarmOffset').value || 0);
+            triggerNativeSystemAlarmFromForm();
+        };
+
+        function downloadCalendarICSFromData(data) {
+            const title = data.title || 'Compromisso Agenda';
+            const dateStr = data.date || getTodayISO();
+            const timeStr = data.time;
+            const endTimeStr = data.endTime;
+            const notes = data.notes || '';
+            const offsetMin = Number(data.alarmOffset || 0);
 
             if (!timeStr) {
                 showToast('Defina um horário primeiro.');
@@ -1889,7 +2034,7 @@
             document.body.removeChild(a);
             URL.revokeObjectURL(url);
             showToast('Evento enviado para o despertador/calendário do celular!');
-        };
+        }
 
         function checkScheduledAlarms() {
             const now = new Date();
@@ -1901,9 +2046,13 @@
                 const itemDate = item.date || todayISO;
                 if (itemDate !== todayISO) continue;
 
-                const [y, m, d] = itemDate.split('-').map(Number);
-                const [hh, mm] = item.time.split(':').map(Number);
-                if (isNaN(hh) || isNaN(mm)) continue;
+                const partsDate = itemDate.split('-').map(Number);
+                const partsTime = item.time.split(':').map(Number);
+                if (partsDate.length !== 3 || partsTime.length < 2) continue;
+
+                const [y, m, d] = partsDate;
+                const [hh, mm] = partsTime;
+                if (isNaN(y) || isNaN(m) || isNaN(d) || isNaN(hh) || isNaN(mm)) continue;
 
                 const offsetMin = Number(item.alarmOffset || 0);
                 const targetDt = new Date(y, m - 1, d, hh, mm, 0);
@@ -1911,7 +2060,6 @@
                 const triggerMinuteEpoch = Math.floor(triggerDt.getTime() / 60000);
 
                 const alarmKey = `${item.id}_${itemDate}_${item.time}_${offsetMin}`;
-                // Tolera até 1 minuto caso o celular tenha economizado bateria em segundo plano
                 if ((currentMinuteEpoch === triggerMinuteEpoch || currentMinuteEpoch === triggerMinuteEpoch + 1) && !triggeredAlarmKeys.has(alarmKey)) {
                     triggeredAlarmKeys.add(alarmKey);
                     triggerItemAlarm(item);
@@ -1924,7 +2072,7 @@
             if (alarmMonitorInterval) clearInterval(alarmMonitorInterval);
             checkScheduledAlarms();
             rescheduleExactTimers();
-            alarmMonitorInterval = setInterval(checkScheduledAlarms, 3000);
+            alarmMonitorInterval = setInterval(checkScheduledAlarms, 1000);
         }
 
         window.closeItemModal = function() {
