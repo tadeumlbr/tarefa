@@ -40,6 +40,9 @@
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
 
+    <!-- Tone.js para toque de alarme sem URLs externas -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+
     <style>
         /* Suporte a Safe Areas do iOS (Notch e Barra Inferior) e Android */
         :root {
@@ -183,6 +186,11 @@
                         <span id="syncDot" class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                         <span id="syncText">Nuvem</span>
                     </div>
+
+                    <!-- Botão Testar / Ativar Som do Alarme -->
+                    <button id="alarmPermissionBtn" onclick="enableAndTestAlarm()" title="Ativar / Testar Som do Alarme" class="p-2.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-indigo-600 dark:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition">
+                        <i data-lucide="bell-ring" class="w-4 h-4"></i>
+                    </button>
 
                     <!-- Botão Instalar no Celular -->
                     <button onclick="openInstallModal()" title="Instalar no Celular" class="p-2.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition">
@@ -392,7 +400,41 @@
                     </div>
                     <div>
                         <label class="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Horário (Início)</label>
-                        <input type="time" id="itemTime" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                        <input type="time" id="itemTime" onchange="handleTimeInputChange()" class="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    </div>
+                </div>
+
+                <!-- Configuração Automática de Alarme (Aparece ao preencher o horário) -->
+                <div id="alarmConfigBox" class="hidden p-3 rounded-2xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/70 dark:border-indigo-800/60 space-y-2.5 transition-all">
+                    <div class="flex items-center justify-between">
+                        <label for="itemAlarmEnabled" class="flex items-center gap-2 cursor-pointer">
+                            <span class="w-7 h-7 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                                <i data-lucide="alarm-clock" class="w-4 h-4"></i>
+                            </span>
+                            <div>
+                                <span class="block text-xs font-bold text-indigo-950 dark:text-indigo-200">Alarme Ativado</span>
+                                <span class="block text-[11px] text-indigo-700/80 dark:text-indigo-400">Despertador sonoro e aviso na tela</span>
+                            </div>
+                        </label>
+                        <input type="checkbox" id="itemAlarmEnabled" checked class="w-5 h-5 rounded-md accent-indigo-600 cursor-pointer">
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 pt-1 border-t border-indigo-200/50 dark:border-indigo-800/40">
+                        <div>
+                            <label class="block text-[11px] font-semibold text-indigo-900/80 dark:text-indigo-300 mb-1">Quando tocar</label>
+                            <select id="itemAlarmOffset" class="w-full px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none">
+                                <option value="0">Na hora exata</option>
+                                <option value="5">5 min antes</option>
+                                <option value="15">15 min antes</option>
+                                <option value="30">30 min antes</option>
+                                <option value="60">1 hora antes</option>
+                            </select>
+                        </div>
+                        <div class="flex items-end">
+                            <button type="button" onclick="downloadCalendarICS()" class="w-full py-1.5 px-2.5 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100/60 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold flex items-center justify-center gap-1 transition">
+                                <i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i>
+                                Alarme Nativo (.ics)
+                            </button>
+                        </div>
                     </div>
                 </div>
 
@@ -577,6 +619,33 @@
         </button>
     </div>
 
+    <!-- MODAL DE DESPERTADOR / ALARME TOCANDO -->
+    <div id="ringingAlarmModal" class="hidden fixed inset-0 z-[60] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-5">
+        <div class="bg-white dark:bg-slate-900 w-full max-w-sm rounded-3xl shadow-2xl border border-indigo-500/40 p-6 text-center animate-fade-in">
+            <div class="w-16 h-16 mx-auto rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-lg shadow-indigo-500/40 animate-bounce">
+                <i data-lucide="alarm-clock" class="w-8 h-8"></i>
+            </div>
+            <p class="mt-4 text-xs font-bold uppercase tracking-widest text-indigo-600 dark:text-indigo-400" id="ringingAlarmBadge">Alarme da Agenda</p>
+            <h3 id="ringingAlarmTitle" class="mt-1 text-xl font-bold text-slate-900 dark:text-white">Título da Tarefa</h3>
+            <p id="ringingAlarmTime" class="mt-1 text-sm font-semibold text-slate-500 dark:text-slate-400">00:00</p>
+            <p id="ringingAlarmNotes" class="mt-2 text-xs text-slate-500 dark:text-slate-400 line-clamp-2"></p>
+
+            <div class="mt-6 grid grid-cols-2 gap-2.5">
+                <button type="button" onclick="snoozeRingingAlarm()" class="py-3 px-3 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-semibold text-xs flex items-center justify-center gap-1.5 hover:bg-amber-200 transition">
+                    <i data-lucide="clock" class="w-4 h-4"></i>
+                    Soneca (+5 min)
+                </button>
+                <button type="button" onclick="dismissRingingAlarm(true)" class="py-3 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs flex items-center justify-center gap-1.5 shadow-md shadow-emerald-500/20 transition">
+                    <i data-lucide="check" class="w-4 h-4"></i>
+                    Concluir Tarefa
+                </button>
+            </div>
+            <button type="button" onclick="dismissRingingAlarm(false)" class="mt-2.5 w-full py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold text-xs hover:bg-slate-200 transition">
+                Parar Alarme
+            </button>
+        </div>
+    </div>
+
     <!-- SCRIPT DA APLICAÇÃO + FIREBASE -->
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
@@ -627,6 +696,12 @@
         let isRegisterMode = false;
         let lastCompletedUndoData = null;
         let toastTimeout = null;
+
+        // Estado do Sistema de Alarme
+        let triggeredAlarmKeys = new Set();
+        let activeRingingItem = null;
+        let alarmSoundLoop = null;
+        let alarmMonitorInterval = null;
 
         // Gerenciamento de Armazenamento Local Persistente (Fallback Automático)
         function loadItemsFromLocal() {
@@ -893,6 +968,7 @@
             const timeLabel = item.time
                 ? (item.endTime ? `${item.time} - ${item.endTime}` : item.time)
                 : '';
+            const hasAlarm = Boolean(item.time && item.alarmEnabled !== false && !isCompleted);
             const recLabels = { daily: 'Diária', weekly: 'Semanal', monthly: 'Mensal' };
 
             return `
@@ -911,6 +987,7 @@
 
                         <div class="flex items-center flex-wrap gap-2 mt-2 text-[11px] text-slate-500 dark:text-slate-400">
                             ${timeLabel ? `<span class="inline-flex items-center gap-1 font-medium text-indigo-600 dark:text-indigo-400"><i data-lucide="clock" class="w-3 h-3"></i>${timeLabel}</span>` : ''}
+                            ${hasAlarm ? `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-400 font-semibold" title="Alarme ativo"><i data-lucide="alarm-clock" class="w-3 h-3"></i>${Number(item.alarmOffset) > 0 ? `-${item.alarmOffset}m` : 'Alarme'}</span>` : ''}
                             ${showDateBadge && item.date ? `<span class="inline-flex items-center gap-1 font-medium"><i data-lucide="calendar" class="w-3 h-3"></i>${formatDatePTBR(item.date)}</span>` : ''}
                             <span class="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium">${catEmoji[item.category] || '📌'} ${escapeHTML(item.category || 'Pessoal')}</span>
                             ${prioBadges[item.priority] || ''}
@@ -1074,12 +1151,18 @@
             e.preventDefault();
 
             const id = document.getElementById('itemId').value;
+            const timeVal = document.getElementById('itemTime').value || '';
+            const alarmEnabledVal = timeVal ? document.getElementById('itemAlarmEnabled').checked : false;
+            const alarmOffsetVal = Number(document.getElementById('itemAlarmOffset').value || 0);
+
             const payload = {
                 type: document.getElementById('itemType').value,
                 title: document.getElementById('itemTitle').value.trim(),
                 date: document.getElementById('itemDate').value || '',
-                time: document.getElementById('itemTime').value || '',
+                time: timeVal,
                 endTime: document.getElementById('itemType').value === 'event' ? (document.getElementById('itemEndTime').value || '') : '',
+                alarmEnabled: alarmEnabledVal,
+                alarmOffset: alarmOffsetVal,
                 priority: document.getElementById('itemPriority').value,
                 category: document.getElementById('itemCategory').value,
                 recurrence: document.getElementById('itemRecurrence').value,
@@ -1090,11 +1173,23 @@
             if (!payload.title) return;
             closeItemModal();
 
+            // Se definiu horário com alarme, desbloqueia áudio e solicita permissão de notificação
+            if (alarmEnabledVal) {
+                unlockAudioContext();
+                requestNotificationPermissionIfNeeded();
+                // Permite que o alarme dispare novamente caso o horário tenha sido editado
+                if (id) {
+                    for (const key of Array.from(triggeredAlarmKeys)) {
+                        if (key.startsWith(id + '_')) triggeredAlarmKeys.delete(key);
+                    }
+                }
+            }
+
             // Helper para salvar localmente sem falhas
             const saveLocally = () => {
                 if (id) {
                     allItems = allItems.map(item => item.id === id ? { ...item, ...payload } : item);
-                    showToast('Item atualizado!');
+                    showToast(alarmEnabledVal ? `Atualizado com alarme às ${timeVal}!` : 'Item atualizado!');
                 } else {
                     const newItem = {
                         ...payload,
@@ -1103,7 +1198,7 @@
                         createdAt: new Date().toISOString()
                     };
                     allItems.push(newItem);
-                    showToast('Adicionado à sua agenda!');
+                    showToast(alarmEnabledVal ? `Salvo com alarme às ${timeVal}!` : 'Adicionado à sua agenda!');
                 }
                 saveItemsToLocal(allItems);
                 renderAllViews();
@@ -1119,12 +1214,12 @@
                 if (id && !id.startsWith('local_')) {
                     const docRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'agenda_items', id);
                     await updateDoc(docRef, payload);
-                    showToast('Item atualizado!');
+                    showToast(alarmEnabledVal ? `Atualizado com alarme às ${timeVal}!` : 'Item atualizado!');
                 } else {
                     payload.completed = false;
                     payload.createdAt = new Date().toISOString();
                     await addDoc(colRef, payload);
-                    showToast('Adicionado à sua agenda!');
+                    showToast(alarmEnabledVal ? `Salvo com alarme às ${timeVal}!` : 'Adicionado à sua agenda!');
                 }
             } catch (error) {
                 console.warn('Gravação remota falhou, salvando localmente:', error);
@@ -1155,6 +1250,8 @@
                         date: nextDate,
                         time: item.time || '',
                         endTime: item.endTime || '',
+                        alarmEnabled: item.alarmEnabled !== false && Boolean(item.time),
+                        alarmOffset: Number(item.alarmOffset || 0),
                         priority: item.priority,
                         category: item.category,
                         recurrence: item.recurrence,
@@ -1199,6 +1296,8 @@
                         date: nextDate,
                         time: item.time || '',
                         endTime: item.endTime || '',
+                        alarmEnabled: item.alarmEnabled !== false && Boolean(item.time),
+                        alarmOffset: Number(item.alarmOffset || 0),
                         priority: item.priority,
                         category: item.category,
                         recurrence: item.recurrence,
@@ -1391,6 +1490,9 @@
             document.getElementById('itemModalTitle').textContent = 'Novo Item na Agenda';
             document.getElementById('deleteItemModalBtn').classList.add('hidden');
             document.getElementById('itemDate').value = selectedUpcomingDate || getTodayISO();
+            document.getElementById('itemAlarmEnabled').checked = true;
+            document.getElementById('itemAlarmOffset').value = '0';
+            handleTimeInputChange();
             setItemType('task');
             document.getElementById('itemModal').classList.remove('hidden');
             setTimeout(() => document.getElementById('itemTitle').focus(), 100);
@@ -1414,6 +1516,9 @@
             document.getElementById('itemDate').value = item.date || '';
             document.getElementById('itemTime').value = item.time || '';
             document.getElementById('itemEndTime').value = item.endTime || '';
+            document.getElementById('itemAlarmEnabled').checked = item.alarmEnabled !== false;
+            document.getElementById('itemAlarmOffset').value = String(item.alarmOffset || 0);
+            handleTimeInputChange();
             document.getElementById('itemPriority').value = item.priority || 'media';
             document.getElementById('itemCategory').value = item.category || 'Pessoal';
             document.getElementById('itemRecurrence').value = item.recurrence || 'none';
@@ -1421,6 +1526,242 @@
 
             document.getElementById('itemModal').classList.remove('hidden');
         };
+
+        // MOTOR DE ALARME SONORO, NOTIFICAÇÃO E EXPORTAÇÃO .ICS
+        window.handleTimeInputChange = function() {
+            const timeInput = document.getElementById('itemTime');
+            const alarmBox = document.getElementById('alarmConfigBox');
+            const alarmCheckbox = document.getElementById('itemAlarmEnabled');
+            if (!timeInput || !alarmBox) return;
+
+            if (timeInput.value) {
+                if (alarmBox.classList.contains('hidden')) {
+                    alarmCheckbox.checked = true;
+                }
+                alarmBox.classList.remove('hidden');
+            } else {
+                alarmBox.classList.add('hidden');
+            }
+            lucide.createIcons();
+        };
+
+        async function unlockAudioContext() {
+            try {
+                if (window.Tone && Tone.context && Tone.context.state !== 'running') {
+                    await Tone.start();
+                }
+            } catch (e) {}
+        }
+
+        function requestNotificationPermissionIfNeeded() {
+            try {
+                if ('Notification' in window && Notification.permission === 'default') {
+                    Notification.requestPermission();
+                }
+            } catch (e) {}
+        }
+
+        function playSingleAlarmChime() {
+            try {
+                if (window.Tone) {
+                    const synth = new Tone.PolySynth(Tone.Synth, {
+                        oscillator: { type: 'triangle' },
+                        envelope: { attack: 0.02, decay: 0.25, sustain: 0.1, release: 0.6 }
+                    }).toDestination();
+                    const now = Tone.now();
+                    synth.triggerAttackRelease('C5', '8n', now);
+                    synth.triggerAttackRelease('E5', '8n', now + 0.16);
+                    synth.triggerAttackRelease('G5', '8n', now + 0.32);
+                    synth.triggerAttackRelease('C6', '4n', now + 0.48);
+                    setTimeout(() => { try { synth.dispose(); } catch (e) {} }, 1600);
+                }
+            } catch (e) {
+                console.warn('Áudio aguardando interação:', e);
+            }
+        }
+
+        function startAlarmSoundLoop() {
+            stopAlarmSoundLoop();
+            playSingleAlarmChime();
+            if ('vibrate' in navigator) {
+                try { navigator.vibrate([400, 200, 400, 200, 600]); } catch (e) {}
+            }
+            alarmSoundLoop = setInterval(() => {
+                playSingleAlarmChime();
+                if ('vibrate' in navigator) {
+                    try { navigator.vibrate([400, 200, 400]); } catch (e) {}
+                }
+            }, 2600);
+        }
+
+        function stopAlarmSoundLoop() {
+            if (alarmSoundLoop) {
+                clearInterval(alarmSoundLoop);
+                alarmSoundLoop = null;
+            }
+            if ('vibrate' in navigator) {
+                try { navigator.vibrate(0); } catch (e) {}
+            }
+        }
+
+        window.enableAndTestAlarm = async function() {
+            await unlockAudioContext();
+            requestNotificationPermissionIfNeeded();
+            playSingleAlarmChime();
+            showToast('Som de alarme ativado e testado!');
+        };
+
+        function triggerItemAlarm(item) {
+            activeRingingItem = item;
+            document.getElementById('ringingAlarmBadge').textContent = item.type === 'event' ? 'Alarme de Compromisso' : 'Alarme de Tarefa';
+            document.getElementById('ringingAlarmTitle').textContent = item.title;
+            document.getElementById('ringingAlarmTime').textContent = `Horário agendado: ${item.time}`;
+            document.getElementById('ringingAlarmNotes').textContent = item.notes || '';
+            document.getElementById('ringingAlarmModal').classList.remove('hidden');
+            lucide.createIcons();
+
+            startAlarmSoundLoop();
+
+            try {
+                if ('Notification' in window && Notification.permission === 'granted') {
+                    new Notification(`⏰ ${item.title}`, {
+                        body: `Horário: ${item.time}${item.notes ? ' — ' + item.notes : ''}`,
+                        tag: `alarm-${item.id}`
+                    });
+                }
+            } catch (e) {}
+        }
+
+        window.dismissRingingAlarm = async function(markCompleted = false) {
+            stopAlarmSoundLoop();
+            document.getElementById('ringingAlarmModal').classList.add('hidden');
+            const item = activeRingingItem;
+            activeRingingItem = null;
+
+            if (markCompleted && item && !item.completed) {
+                await window.toggleCompleteItem(item.id);
+            }
+        };
+
+        window.snoozeRingingAlarm = async function() {
+            stopAlarmSoundLoop();
+            document.getElementById('ringingAlarmModal').classList.add('hidden');
+            const item = activeRingingItem;
+            activeRingingItem = null;
+            if (!item) return;
+
+            const nowPlus5 = new Date(Date.now() + 5 * 60000);
+            const newHH = String(nowPlus5.getHours()).padStart(2, '0');
+            const newMM = String(nowPlus5.getMinutes()).padStart(2, '0');
+            const snoozedTime = `${newHH}:${newMM}`;
+            const todayISO = getTodayISO();
+
+            allItems = allItems.map(i => i.id === item.id ? { ...i, date: todayISO, time: snoozedTime, alarmEnabled: true, alarmOffset: 0 } : i);
+            saveItemsToLocal(allItems);
+            renderAllViews();
+
+            if (!useLocalFallback && currentUser && db && !item.id.startsWith('local_')) {
+                try {
+                    const docRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'agenda_items', item.id);
+                    await updateDoc(docRef, { date: todayISO, time: snoozedTime, alarmEnabled: true, alarmOffset: 0 });
+                } catch (e) {}
+            }
+
+            showToast(`Soneca ativada para às ${snoozedTime}`);
+        };
+
+        window.downloadCalendarICS = function() {
+            const title = document.getElementById('itemTitle').value.trim() || 'Compromisso Agenda';
+            const dateStr = document.getElementById('itemDate').value || getTodayISO();
+            const timeStr = document.getElementById('itemTime').value;
+            const endTimeStr = document.getElementById('itemEndTime').value;
+            const notes = document.getElementById('itemNotes').value.trim();
+            const offsetMin = Number(document.getElementById('itemAlarmOffset').value || 0);
+
+            if (!timeStr) {
+                showToast('Defina um horário primeiro.');
+                return;
+            }
+
+            const [y, m, d] = dateStr.split('-').map(Number);
+            const [hh, mm] = timeStr.split(':').map(Number);
+            const startDt = new Date(y, m - 1, d, hh, mm, 0);
+            let endDt = new Date(startDt.getTime() + 30 * 60000);
+            if (endTimeStr) {
+                const [eh, em] = endTimeStr.split(':').map(Number);
+                endDt = new Date(y, m - 1, d, eh, em, 0);
+            }
+
+            const toICSDate = (dt) => {
+                const pad = (n) => String(n).padStart(2, '0');
+                return `${dt.getFullYear()}${pad(dt.getMonth() + 1)}${pad(dt.getDate())}T${pad(dt.getHours())}${pad(dt.getMinutes())}00`;
+            };
+
+            const icsContent = [
+                'BEGIN:VCALENDAR',
+                'VERSION:2.0',
+                'PRODID:-//Agenda & Tarefas//PT-BR',
+                'BEGIN:VEVENT',
+                `UID:${Date.now()}@agendatarefas.app`,
+                `DTSTAMP:${toICSDate(new Date())}`,
+                `DTSTART:${toICSDate(startDt)}`,
+                `DTEND:${toICSDate(endDt)}`,
+                `SUMMARY:${title.replace(/\n/g, ' ')}`,
+                `DESCRIPTION:${notes.replace(/\n/g, '\\n')}`,
+                'BEGIN:VALARM',
+                'ACTION:DISPLAY',
+                `DESCRIPTION:${title.replace(/\n/g, ' ')}`,
+                `TRIGGER:-PT${offsetMin}M`,
+                'END:VALARM',
+                'END:VEVENT',
+                'END:VCALENDAR'
+            ].join('\r\n');
+
+            const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `alarme-${dateStr}-${timeStr.replace(':', '')}.ics`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            showToast('Evento com alarme baixado para o calendário do celular!');
+        };
+
+        function checkScheduledAlarms() {
+            const now = new Date();
+            const todayISO = getTodayISO();
+            const currentMinuteEpoch = Math.floor(now.getTime() / 60000);
+
+            for (const item of allItems) {
+                if (item.completed || !item.time || item.alarmEnabled === false) continue;
+                const itemDate = item.date || todayISO;
+                if (itemDate !== todayISO) continue;
+
+                const [y, m, d] = itemDate.split('-').map(Number);
+                const [hh, mm] = item.time.split(':').map(Number);
+                if (isNaN(hh) || isNaN(mm)) continue;
+
+                const offsetMin = Number(item.alarmOffset || 0);
+                const targetDt = new Date(y, m - 1, d, hh, mm, 0);
+                const triggerDt = new Date(targetDt.getTime() - offsetMin * 60000);
+                const triggerMinuteEpoch = Math.floor(triggerDt.getTime() / 60000);
+
+                const alarmKey = `${item.id}_${itemDate}_${item.time}_${offsetMin}`;
+                if (currentMinuteEpoch === triggerMinuteEpoch && !triggeredAlarmKeys.has(alarmKey)) {
+                    triggeredAlarmKeys.add(alarmKey);
+                    triggerItemAlarm(item);
+                    break;
+                }
+            }
+        }
+
+        function startAlarmMonitor() {
+            if (alarmMonitorInterval) clearInterval(alarmMonitorInterval);
+            checkScheduledAlarms();
+            alarmMonitorInterval = setInterval(checkScheduledAlarms, 5000);
+        }
 
         window.closeItemModal = function() {
             document.getElementById('itemModal').classList.add('hidden');
@@ -1628,6 +1969,7 @@
             initTheme();
             updateHeaderDate();
             initFirebase();
+            startAlarmMonitor();
         });
     </script>
 </body>
